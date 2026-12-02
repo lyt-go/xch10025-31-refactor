@@ -38,12 +38,34 @@ class Store:
             token = self.active.set((db, module, records))
             try:
                 yield
+                # UPSERT：通用资源模块在初始化种子里；宣教发布请求等工作流
+                # 集合可能首次写入时才建表行，不能用只更新已存在行的 UPDATE。
                 db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
+                    "INSERT INTO modules(name, records) VALUES (?,?) "
+                    "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                    (module, json.dumps(records, ensure_ascii=False)),
                 )
             finally:
                 self.active.reset(token)
+
+    def write_collection(self, module: str, records: list[dict]) -> None:
+        """整集合落库；若外层已有写事务则复用同一连接/事务，保证原子提交。"""
+        payload = json.dumps(records, ensure_ascii=False)
+        active = self.active.get()
+        if active is not None:
+            db, _current, _records = active
+            db.execute(
+                "INSERT INTO modules(name, records) VALUES (?,?) "
+                "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                (module, payload),
+            )
+            return
+        with closing(self.connect()) as db, db:
+            db.execute(
+                "INSERT INTO modules(name, records) VALUES (?,?) "
+                "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                (module, payload),
+            )
 
     @staticmethod
     def read(db, module):
@@ -72,6 +94,9 @@ class Store:
             for key, encoded in db.execute(
                 "SELECT name, records FROM modules ORDER BY name"
             ):
+                # 宣教发布请求等工作流集合是内部台账，不计入 18 个业务模块看板。
+                if key not in SEED_ROWS:
+                    continue
                 rows = json.loads(encoded)
                 modules.append(
                     dict(

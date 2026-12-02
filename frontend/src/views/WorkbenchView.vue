@@ -10,6 +10,15 @@
           <option value="">全部角色</option>
           <option v-for="r in availableRoles" :key="r" :value="r">{{ r }}</option>
         </select>
+        <button
+          v-if="meta.key === 'threat_assessment'"
+          class="btn"
+          data-testid="threat-bases-open"
+          type="button"
+          @click="openThreatWorkbench"
+        >
+          宣教依据工作台
+        </button>
         <button class="btn primary" data-testid="open-create" type="button" @click="openCreate" :disabled="!canCreate">
           登记{{ meta.entity }}
         </button>
@@ -94,6 +103,24 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'public_education'"
+              class="link pub-check-link"
+              type="button"
+              :data-testid="`pub-detail-${row.id}`"
+              @click="openPublicity(Number(row.id))"
+            >
+              发布核对
+            </button>
+            <button
+              v-if="meta.key === 'threat_assessment'"
+              class="link pub-check-link"
+              type="button"
+              :data-testid="`threat-usage-row-${row.id}`"
+              @click="openThreat(Number(row.id))"
+            >
+              宣教依据
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -148,11 +175,31 @@
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
+
+    <!-- 宣教发布核对详情：候选入口、发布请求、核对快照与提交依据 -->
+    <PublicityPanel
+      v-if="publicityMaterialId !== null"
+      :material-id="publicityMaterialId"
+      @close="publicityMaterialId = null"
+      @published="reload"
+    />
+
+    <!-- 威胁评估负责人工作台：可用依据、引用范围、用途限制与迟到更正 -->
+    <ThreatBasesPanel
+      v-if="threatPanelOpen"
+      :initial-assessment-id="threatSelectedId"
+      @close="threatPanelOpen = false"
+      @changed="reload"
+    />
   </section>
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
+
 import { availableRoles, useWorkbench } from '@/composables/useWorkbench'
+import PublicityPanel from '@/components/PublicityPanel.vue'
+import ThreatBasesPanel from '@/components/ThreatBasesPanel.vue'
 
 const props = defineProps<{ moduleKey: string }>()
 const {
@@ -160,8 +207,26 @@ const {
   createValues, createWarnings, expandedRow, currentRole, canCreate, crossRefs,
   stats, statusSummary, getRowRefs, toggleRowRefs, getAvailableActions,
   isWarnAction, isActionDisabled, onFieldChange, resetFilters, exportRows,
-  openCreate, submitCreate, runAction,
+  openCreate, submitCreate, runAction, reload,
 } = useWorkbench(() => props.moduleKey)
+
+// 宣教发布核对面板（公众宣教资料详情 → 评估候选入口 → 发布请求）
+const publicityMaterialId = ref<number | null>(null)
+function openPublicity(materialId: number) {
+  publicityMaterialId.value = materialId
+}
+
+// 威胁评估依据工作台面板（可直接定位到某份报告的候选详情）
+const threatPanelOpen = ref(false)
+const threatSelectedId = ref<number | null>(null)
+function openThreatWorkbench() {
+  threatSelectedId.value = null
+  threatPanelOpen.value = true
+}
+function openThreat(assessmentId: number) {
+  threatSelectedId.value = assessmentId
+  threatPanelOpen.value = true
+}
 </script>
 
 <style scoped>
@@ -246,6 +311,13 @@ const {
 .ref-status { color: #94a3b8; }
 .action-warn { color: #b42318 !important; }
 .action-disabled { opacity: 0.4; cursor: not-allowed; }
+.pub-check-link {
+  font-weight: 700;
+  color: #1d4ed8;
+  border-left: 1px dashed #b6c2d2;
+  padding-left: 8px;
+  margin-left: 2px;
+}
 .field-warn { color: #b45309; font-weight: normal; }
 .legend-item { margin-right: 12px; color: #94a3b8; font-size: 12px; }
 .legend-active { color: #1f2937; font-weight: 500; }

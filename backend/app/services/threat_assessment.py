@@ -3,10 +3,16 @@
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from app.services.base import BaseModuleService
+from app.services import publicity_basis as pub_basis
 from app.store import store
+
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 class ThreatAssessmentService(BaseModuleService):
@@ -74,3 +80,90 @@ class ThreatAssessmentService(BaseModuleService):
         entry["abnormal"] = False
         rows.append(entry)
         return entry, []
+
+    # ── 宣教发布依据治理：用途限制登记与迟到更正/暂停 ──
+
+    def register_usage_restriction(
+        self,
+        entry_id: int,
+        scope: str,
+        reason: str = "",
+        operator: str = "",
+        role: str = "",
+    ) -> tuple[dict[str, Any] | None, str]:
+        """评估负责人在候选详情页登记签发报告的资料引用用途。
+
+        ``internal_only``：该报告只给内部材料使用，对外宣教候选核验不再通过；
+        已登记的历史核对/已确认用途原样保留、仍可在依据工作台查到。
+        """
+        raw_scope = str(scope or "").strip().lower()
+        if raw_scope in ("internal_only", "internal", "仅内部材料", "仅限内部材料", "内部使用", "仅内部使用"):
+            scope = pub_basis.SCOPE_INTERNAL_ONLY
+            scope_label = "仅内部材料"
+        elif raw_scope in ("external", "public", "external_only", "可对外使用", "可对外", "对外发布", ""):
+            scope = pub_basis.SCOPE_PUBLIC
+            scope_label = "可对外使用"
+        else:
+            return None, f"未知的用途范围：{scope}（支持 internal_only / external）"
+
+        with store.edit(self.MODULE):
+            entry = self.get_entry(entry_id)
+            if entry is None:
+                return None, f"{self.ENTITY} {entry_id} 不存在"
+            event = {
+                "scope": scope,
+                "scope_label": scope_label,
+                "reason": str(reason or "").strip(),
+                "operator": str(operator or "").strip(),
+                "role": str(role or "").strip(),
+                "registered_at": _now(),
+                "kind": "usage_restriction",
+            }
+            events = entry.setdefault("usage_restrictions", [])
+            if not isinstance(events, list):
+                events = []
+                entry["usage_restrictions"] = events
+            events.append(event)
+            entry["usage_scope"] = scope
+            entry["使用范围"] = scope_label
+            entry["external_allowed"] = scope != pub_basis.SCOPE_INTERNAL_ONLY
+            return entry, f"评估报告#{entry_id}的资料引用用途已登记为「{scope_label}」"
+
+    def register_correction(
+        self,
+        entry_id: int,
+        reason: str = "",
+        operator: str = "",
+        role: str = "",
+        suspend: bool = True,
+    ) -> tuple[dict[str, Any] | None, str]:
+        """评估端收到迟到更正：登记更正事件并暂停报告（离开「已签发」）。
+
+        只改评估报告自身；历史已发宣教资料的状态与已记录依据不会被改写。
+        仍挂在未完成发布请求上的旧核对，由发布闸门/候选入口按活状态判定为需重新确认。
+        """
+        with store.edit(self.MODULE):
+            entry = self.get_entry(entry_id)
+            if entry is None:
+                return None, f"{self.ENTITY} {entry_id} 不存在"
+            event = {
+                "kind": "late_correction",
+                "reason": str(reason or "").strip(),
+                "operator": str(operator or "").strip(),
+                "role": str(role or "").strip(),
+                "corrected_at": _now(),
+                "suspend": bool(suspend),
+                "previous_status": entry.get("status", ""),
+            }
+            corrections = entry.setdefault("corrections", [])
+            if not isinstance(corrections, list):
+                corrections = []
+                entry["corrections"] = corrections
+            corrections.append(event)
+            if suspend:
+                entry["status"] = "需更新"
+                entry["suspended"] = True
+                entry["suspend_reason"] = str(reason or "").strip()
+                entry["pending"] = True
+                entry["abnormal"] = True
+            return entry, f"评估报告#{entry_id}已登记迟到更正并暂停，不再作为新的宣教发布依据"
